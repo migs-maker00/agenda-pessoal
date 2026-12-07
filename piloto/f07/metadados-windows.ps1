@@ -149,6 +149,7 @@ public static class NexusMetadata {
         return $h
     }
     $estado = 'nao_autorizado'
+    $etapa = 'cadastro'
     $null = Abrir-Pastas $base $true
     $arquivo = Join-Path $base 'nexus.json'
     $cfg = [NexusMetadata]::Open($arquivo,2147483648)
@@ -187,17 +188,28 @@ public static class NexusMetadata {
         $null=$permitidos.Add($nome)
     }
     $estado='indisponivel'
+    $etapa='identidade'
     $diretorio=Abrir-Pastas $raiz $false
     if ([NexusMetadata]::Inspect($diretorio).Identity -cne $id) { throw 'identidade' }
+    $etapa='inventario'
     $enumeracoes++
     $arquivos=@(foreach ($nome in [NexusMetadata]::List($diretorio,$raiz,$permitidos)) {
         @{nome=$nome;extensao=[IO.Path]::GetExtension($nome).ToLowerInvariant()}
     })
     $resposta=@{estado='sucesso';arquivos=$arquivos}
 } catch {
+    # Missing/inaccessible registration denies access. An I/O fault is not a policy decision.
+    if ($estado -eq 'nao_autorizado') {
+        $causa=$_.Exception.GetBaseException()
+        if (($causa -is [ComponentModel.Win32Exception] -and $causa.NativeErrorCode -notin @(2,3,5)) -or
+            $causa -is [IO.IOException] -and $causa -isnot [IO.FileNotFoundException] -and $causa -isnot [IO.DirectoryNotFoundException]) {
+            $estado='indisponivel'
+        }
+    }
     $resposta=@{estado=$estado}
 } finally {
     for($j=$handles.Count-1;$j -ge 0;$j--) { $handles[$j].Dispose() }
 }
-if ($Ficticio) { $resposta.enumeracoes=$enumeracoes; $resposta.etapa=$etapa }
+$resposta.enumeracoes=$enumeracoes
+$resposta.etapa=$etapa
 [Console]::WriteLine((ConvertTo-Json -InputObject $resposta -Depth 4 -Compress))
