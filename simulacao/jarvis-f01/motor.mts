@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { HistoricoLocal } from "./historico-local.mts";
 
 type Leitura = Readonly<{ acao: "ler"; caminho: string }>;
 type Movimento = Readonly<{ acao: "mover"; origem: string; destino: string }>;
@@ -74,15 +75,21 @@ function validarTarefa(entrada: unknown): TarefaValidada | null {
 
 export class MotorDeTarefas {
   readonly #pastasDeLeitura: readonly string[];
+  readonly #historicoLocal: HistoricoLocal | undefined;
   readonly #arquivos = new Map<string, string>();
   readonly #aprovacoes = new Map<string, Movimento>();
   readonly #historico: Registro[] = [];
 
-  constructor(pastasDeLeitura: readonly string[], arquivosIniciais: Readonly<Record<string, string>>) {
+  constructor(
+    pastasDeLeitura: readonly string[],
+    arquivosIniciais: Readonly<Record<string, string>>,
+    historicoLocal?: HistoricoLocal,
+  ) {
     if (!pastasDeLeitura.every((pasta) => pasta === "/" || caminhoDeArquivoValido(pasta))) {
       throw new TypeError("As pastas autorizadas devem ter caminhos virtuais absolutos e canônicos.");
     }
     this.#pastasDeLeitura = [...pastasDeLeitura];
+    this.#historicoLocal = historicoLocal;
 
     for (const [caminho, conteudo] of Object.entries(arquivosIniciais)) {
       if (!caminhoDeArquivoValido(caminho) || typeof conteudo !== "string") {
@@ -134,17 +141,25 @@ export class MotorDeTarefas {
       this.#aprovacoes.delete(aprovacao);
     }
 
+    let conteudo: string;
     try {
-      if (tarefa.acao === "ler") {
-        const conteudo = this.#lerArquivo(tarefa.caminho);
-        return this.#registrar({ tarefa, decisao: "permitida", resultado: "sucesso", conteudo });
+      conteudo = this.#lerArquivo(tarefa.acao === "ler" ? tarefa.caminho : tarefa.origem);
+      if (tarefa.acao === "mover" && this.#arquivos.has(tarefa.destino)) {
+        throw new Error("O destino fictício já contém um arquivo.");
       }
-      this.#moverArquivo(tarefa.origem, tarefa.destino);
-      return this.#registrar({ tarefa, decisao: "permitida", resultado: "sucesso" });
     } catch (erro) {
       const motivo = erro instanceof Error ? erro.message : "O executor fictício falhou.";
       return this.#registrar({ tarefa, decisao: "permitida", resultado: "falha", motivo });
     }
+
+    if (tarefa.acao === "ler") {
+      return this.#registrar({ tarefa, decisao: "permitida", resultado: "sucesso", conteudo });
+    }
+
+    const movimento = this.#registrar({ tarefa, decisao: "permitida", resultado: "sucesso" });
+    this.#arquivos.set(tarefa.destino, conteudo);
+    this.#arquivos.delete(tarefa.origem);
+    return movimento;
   }
 
   #lerArquivo(caminho: string): string {
@@ -155,20 +170,12 @@ export class MotorDeTarefas {
     return conteudo;
   }
 
-  #moverArquivo(origem: string, destino: string): void {
-    const conteudo = this.#lerArquivo(origem);
-    if (this.#arquivos.has(destino)) {
-      throw new Error("O destino fictício já contém um arquivo.");
-    }
-    this.#arquivos.set(destino, conteudo);
-    this.#arquivos.delete(origem);
-  }
-
   #bloquear(tarefa: TarefaRegistrada | null, motivo: string): Registro {
     return this.#registrar({ tarefa, decisao: "bloqueada", resultado: "nao_executada", motivo });
   }
 
   #registrar(registro: Registro): Registro {
+    this.#historicoLocal?.registrar(registro.tarefa?.acao ?? "desconhecida", registro.decisao, registro.resultado);
     Object.freeze(registro);
     this.#historico.push(registro);
     return registro;
