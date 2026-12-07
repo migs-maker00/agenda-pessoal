@@ -5,6 +5,8 @@ $ProgressPreference = 'SilentlyContinue'
 $estado = 'indisponivel'
 $enumeracoes = 0
 $handles = [Collections.Generic.List[IDisposable]]::new()
+$paisCadastro = [Collections.Generic.List[object]]::new()
+$etapa = 'inicio'
 try {
     if (!$IsWindows -or $PSVersionTable.PSVersion.Major -lt 7) { throw 'plataforma' }
     Add-Type -TypeDefinition @'
@@ -31,6 +33,25 @@ public static class NexusMetadata {
     static extern uint GetFinalPathNameByHandleW(SafeFileHandle h,StringBuilder name,uint size,uint flags);
     [DllImport("kernel32", SetLastError=true)]
     static extern bool GetFileInformationByHandleEx(SafeFileHandle h,int kind,IntPtr buffer,uint size);
+    [DllImport("advapi32.dll")]
+    static extern uint GetSecurityInfo(SafeFileHandle h,int type,uint flags,out IntPtr owner,
+        out IntPtr group,out IntPtr dacl,out IntPtr sacl,out IntPtr descriptor);
+    [DllImport("advapi32.dll")]
+    static extern uint GetSecurityDescriptorLength(IntPtr descriptor);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr memory);
+
+    public static byte[] Security(SafeFileHandle h) {
+        IntPtr owner,group,dacl,sacl,sd;
+        uint rc=GetSecurityInfo(h,1,5,out owner,out group,out dacl,out sacl,out sd);
+        if(rc!=0) throw new Win32Exception((int)rc);
+        try {
+            if(owner==IntPtr.Zero || dacl==IntPtr.Zero) throw new UnauthorizedAccessException();
+            var data=new byte[checked((int)GetSecurityDescriptorLength(sd))];
+            Marshal.Copy(sd,data,0,data.Length);
+            return data;
+        } finally { LocalFree(sd); }
+    }
 
     public static Info Inspect(SafeFileHandle h) {
         Info i;
@@ -84,20 +105,33 @@ public static class NexusMetadata {
     }
 }
 '@
+    $fixture = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../simulacao/jarvis-f01/.dados-teste-f03/f07'))
     $base = if ($Ficticio) {
-        [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../simulacao/jarvis-f01/.dados-teste-f03/f07'))
-    } else { 'D:\JarvisLocal\F07' }
-    $raiz = if ($Ficticio) { Join-Path $base 'nexus' } else { 'D:\Arquivos de Programas\ChatGPT\Nexus' }
+        Join-Path $fixture 'Ancora/F07'
+    } else {
+        $local=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData,
+            [Environment+SpecialFolderOption]::DoNotVerify)
+        if (!$local -or ![IO.Path]::IsPathFullyQualified($local) -or $local.StartsWith('\\')) { throw 'perfil indisponível' }
+        Join-Path $local 'Jarvis/F07'
+    }
+    $raiz = if ($Ficticio) { Join-Path $fixture 'nexus' } else { 'D:\Arquivos de Programas\ChatGPT\Nexus' }
     if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($base)).DriveType -ne 'Fixed') { throw 'volume indisponível' }
 
-    function Testar-AclCadastro([string]$path) {
-        $acl = Get-Acl -LiteralPath $path
-        $sid = [Security.Principal.SecurityIdentifier]
+    function Testar-AclCadastro($handle,[bool]$dedicado,[bool]$volume) {
+        $acl=[Security.AccessControl.RawSecurityDescriptor]::new([NexusMetadata]::Security($handle),0)
         $confiaveis = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')
-        if ($acl.GetOwner($sid).Value -notin $confiaveis -or !$acl.Access.Count) { throw 'acl' }
-        foreach ($regra in $acl.GetAccessRules($true,$true,$sid)) {
-            if ($regra.AccessControlType -eq 'Allow' -and $regra.IdentityReference.Value -notin $confiaveis -and
-                ([long]$regra.FileSystemRights -band 0x500D0156)) { throw 'acl' }
+        # TrustedInstaller owns some Windows system ancestors.
+        if (!$dedicado) { $confiaveis += 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
+        if (!$acl.Owner -or $acl.Owner.Value -notin $confiaveis -or $null -eq $acl.DiscretionaryAcl) { throw 'acl' }
+        # Generic write/all, WRITE_DAC, WRITE_OWNER, WRITE_ATTRIBUTES, WRITE_EA, DELETE_CHILD.
+        $mascara=0x500C0150
+        if (!$volume) { $mascara=$mascara -bor 0x10000 } # DELETE on the object itself.
+        if ($dedicado) { $mascara=$mascara -bor 6 } # create/append/write in the dedicated object.
+        foreach ($ace in $acl.DiscretionaryAcl) {
+            if ($ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly) { continue }
+            if ($ace.AceType -eq 'AccessDenied') { continue } # Ignore denies conservatively.
+            if ($ace.AceType -ne 'AccessAllowed') { throw 'acl desconhecida' }
+            if ($ace.SecurityIdentifier.Value -notin $confiaveis -and ($ace.AccessMask -band $mascara)) { throw 'acl' }
         }
     }
     function Abrir-Pastas([string]$path,[bool]$cadastro) {
@@ -105,11 +139,12 @@ public static class NexusMetadata {
         for ($d=[IO.DirectoryInfo]::new($path); $null -ne $d; $d=$d.Parent) { $cadeia.Push($d.FullName) }
         foreach ($p in $cadeia) {
             $access = if (!$cadastro -and $p -eq $path) { 129 } else { 128 }
+            if ($cadastro) { $access=$access -bor 0x20000 } # READ_CONTROL
             $h = [NexusMetadata]::Open($p,$access)
             $handles.Add($h)
             $i = [NexusMetadata]::Inspect($h)
             if (($i.Attr -band 0x410) -ne 0x10) { throw 'redirecionamento' }
-            if ($cadastro -and !$Ficticio) { Testar-AclCadastro $p }
+            if ($cadastro) { $paisCadastro.Add(@{handle=$h; caminho=$p}) }
         }
         return $h
     }
@@ -120,13 +155,18 @@ public static class NexusMetadata {
     $handles.Add($cfg)
     $i = [NexusMetadata]::Inspect($cfg)
     if (($i.Attr -band 0x450) -or $i.Links -ne 1 -or $i.SizeHi -or $i.SizeLo -gt 65536) { throw 'cadastro' }
-    if (!$Ficticio) { Testar-AclCadastro $arquivo }
+    $etapa='acl-arquivo'
+    Testar-AclCadastro $cfg $true $false
+    for ($j=$paisCadastro.Count-1; $j -ge 0; $j--) {
+        $pai=$paisCadastro[$j]
+        $etapa=if ($j -eq $paisCadastro.Count-1) {'acl-pasta'} elseif ($j -eq $paisCadastro.Count-2) {'acl-pai'} else {'acl-ancestral'}
+        Testar-AclCadastro $pai.handle ($pai.caminho -eq $base) ($pai.caminho -eq [IO.Path]::GetPathRoot($pai.caminho))
+    }
+    $etapa='conteudo'
     $stream = [IO.FileStream]::new($cfg,[IO.FileAccess]::Read)
     $handles.Add($stream)
     $bytes = [byte[]]::new($i.SizeLo)
     $stream.ReadExactly($bytes)
-    if ($Ficticio -and [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne
-        [Console]::In.ReadToEnd().ToUpperInvariant()) { throw 'cadastro alterado' }
     $doc = [Text.Json.JsonDocument]::Parse([Text.UTF8Encoding]::new($false,$true).GetString($bytes))
     $handles.Add($doc)
     $v = $doc.RootElement
@@ -159,5 +199,5 @@ public static class NexusMetadata {
 } finally {
     for($j=$handles.Count-1;$j -ge 0;$j--) { $handles[$j].Dispose() }
 }
-if ($Ficticio) { $resposta.enumeracoes=$enumeracoes }
+if ($Ficticio) { $resposta.enumeracoes=$enumeracoes; $resposta.etapa=$etapa }
 [Console]::WriteLine((ConvertTo-Json -InputObject $resposta -Depth 4 -Compress))
