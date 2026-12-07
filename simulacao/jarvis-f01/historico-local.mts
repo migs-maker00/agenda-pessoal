@@ -155,10 +155,12 @@ function processoAtivo(pid: number): boolean {
 export class HistoricoLocal {
   readonly #diretorio: string;
   readonly #arquivo: string;
+  readonly #publicarInventarioInicial?: (json: string) => void;
 
-  constructor(diretorio: string) {
+  constructor(diretorio: string, publicarInventarioInicial?: (json: string) => void) {
     this.#diretorio = validarDiretorio(diretorio);
     this.#arquivo = join(this.#diretorio, nomeArquivo);
+    this.#publicarInventarioInicial = publicarInventarioInicial;
     this.#ler();
   }
 
@@ -195,6 +197,12 @@ export class HistoricoLocal {
     const inventario = { acao: "inventariar", resultado };
     if (!inventarioValido(inventario)) {
       throw new TypeError("Resultado de inventário inválido para o histórico local.");
+    }
+    if (this.#publicarInventarioInicial) {
+      validarDiretorio(this.#diretorio);
+      const documento: DocumentoHistorico = { versao: 2, registros: [], inventarios: [inventario] };
+      this.#publicarInventarioInicial(`${JSON.stringify(documento, null, 2)}\n`);
+      return;
     }
     this.#atualizar((documento) => {
       const inventarios = documento.versao === 2 ? documento.inventarios : [];

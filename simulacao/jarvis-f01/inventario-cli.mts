@@ -26,7 +26,10 @@ function verificarDiretorioDoHistorico(): string | null {
   return null;
 }
 
-function executar(): number {
+export function executar(
+  publicarInventarioInicial?: (json: string) => void,
+  mostrar: (texto: string) => void = (texto) => process.stdout.write(texto),
+): number {
   if (process.argv.length > 2) {
     console.error("Este comando não aceita argumentos.");
     return 2;
@@ -39,7 +42,7 @@ function executar(): number {
       console.error(impedimento);
       return 1;
     }
-    historico = new HistoricoLocal(pastaDoHistorico);
+    historico = new HistoricoLocal(pastaDoHistorico, publicarInventarioInicial);
   } catch {
     console.error("Histórico local inválido ou inacessível.");
     return 1;
@@ -48,7 +51,8 @@ function executar(): number {
   let consulta: ReturnType<typeof inventariar>;
   try {
     consulta = inventariar(entradaAutorizadaDoInventario, historico);
-  } catch {
+  } catch (erro) {
+    if (publicarInventarioInicial) throw erro;
     console.error("Não foi possível registrar o inventário no histórico local.");
     return 1;
   }
@@ -59,8 +63,8 @@ function executar(): number {
   }
 
   const linhas = consulta.arquivos.map(({ nome, destino, motivo }) => `${nome} → ${destino} → ${motivo}`);
-  process.stdout.write(linhas.length === 0 ? "Nenhum arquivo elegível.\n" : `${linhas.join("\n")}\n`);
+  mostrar(linhas.length === 0 ? "Nenhum arquivo elegível.\n" : `${linhas.join("\n")}\n`);
   return 0;
 }
 
-process.exitCode = executar();
+if (import.meta.main) process.exitCode = executar();
