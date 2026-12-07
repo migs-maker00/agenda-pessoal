@@ -3,9 +3,9 @@ import { identificar, normalizar, raizAutorizada, type Projeto } from "./projeto
 
 type Intencao = { estado: "listar"; nomes: string[] } | { estado: "fora_do_escopo" };
 
-function interpretar(texto: string): Intencao {
+export function interpretar(texto: string): Intencao {
   const pedido = normalizar(texto).replace(/^jarvis,\s*/, "").replace(/[.!?]$/, "").trimEnd();
-  const acao = /^(?:da uma olhada nos arquivos|(?:liste|listar|inventarie|inventariar)(?: os)? arquivos)(?: (?:do|da|de) (.+))?$/u.exec(pedido);
+  const acao = /^(?:da uma olhada nos arquivos|(?:lista|liste|listar|inventarie|inventariar)(?: os)? arquivos)(?: (?:do|da|de) (.+))?$/u.exec(pedido);
   if (!acao) return { estado: "fora_do_escopo" };
   const nomes = acao[1]?.split(/ (?:e|ou) /u) ?? [];
   if (!nomes.every((nome) => /^[a-z0-9]+$/u.test(nome))) return { estado: "fora_do_escopo" };
