@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { consultarFicticio } from "./consulta-nexus.mts";
+import { consultarFicticio, selecionarPowerShell } from "./consulta-nexus.mts";
 
 const raiz = fileURLToPath(new URL("../../simulacao/jarvis-f01/.dados-teste-f03", import.meta.url));
 const base = join(raiz, "f07"), nexus = join(base, "nexus"), ancora = join(base,"Ancora");
@@ -206,7 +206,13 @@ test("link simbólico real omitido com controle listado e alvo intacto", t => {
 });
 
 type Cenario = "sucesso" | "revogado" | "sem_cadastro" | "identidade" | "apos_permissao" |
-  "sem_executavel" | "timeout" | "protocolo" | "stderr" | "versao";
+  "sem_executavel" | "sessao_invalida" | "timeout" | "protocolo" | "stderr" | "versao";
+
+test("seleção local preserva o padrão e recusa caminhos fora do executável aprovado",()=>{
+  assert.equal(selecionarPowerShell(undefined),"C:\\Program Files\\PowerShell\\7\\pwsh.exe");
+  for (const caminho of ["","pwsh.exe",".\\pwsh.exe","\\\\servidor\\pasta\\pwsh.exe",join(runtime,"pwsh.exe")])
+    assert.equal(selecionarPowerShell(caminho),undefined);
+});
 
 // A cópia da CLI conserva o processamento de argv, stdout, stderr e código de saída.
 // Apenas esta reserva aponta o processo para o cadastro fictício e contém as falhas induzidas.
@@ -233,7 +239,8 @@ function rodarCliDeTeste(t: TestContext, cenario: Cenario) {
   let cli = ler("./consulta-nexus.mts");
   const fixture = "../../simulacao/jarvis-f01/.dados-teste-f03/f07";
   cli = substituir(cli,fixture,new URL(fixture,import.meta.url).href);
-  cli = substituir(cli,"false, undefined, emitirDiagnostico","true, undefined, emitirDiagnostico");
+  if (cenario !== "sessao_invalida")
+    cli = substituir(cli,"false, undefined, emitirDiagnostico","true, undefined, emitirDiagnostico");
   let leitor = substituir(ler("./metadados-windows.ps1"),
     "(Join-Path $PSScriptRoot '../../simulacao/jarvis-f01/.dados-teste-f03/f07')",
     "'"+base.replaceAll("'","''")+"'");
@@ -246,6 +253,7 @@ function rodarCliDeTeste(t: TestContext, cenario: Cenario) {
   if (cenario === "protocolo")
     leitor = `[Console]::WriteLine('{"estado":"indisponivel","etapa":"inventario","enumeracoes":0,"segredo":"SEGREDO-DO-TESTE"}')`;
   if (cenario === "stderr") leitor = "[Console]::Error.WriteLine('SEGREDO-DO-TESTE')";
+  if (cenario === "sessao_invalida") leitor = "throw 'leitor de teste não deveria iniciar'";
   const script = gravar(join(piloto,"metadados-windows.ps1"),leitor);
   const entrada = gravar(join(piloto,"consulta-nexus.mts"),cli);
   const componentes = [entrada, script, gravar(join(piloto,"diagnostico.mts"),ler("./diagnostico.mts"))];
@@ -258,6 +266,7 @@ function rodarCliDeTeste(t: TestContext, cenario: Cenario) {
   const versao = fingerprintEsperado();
   const env = {...process.env};
   if (cenario === "sem_executavel") env.F07_PWSH_TESTE = join(runtime,"ausente.exe");
+  if (cenario === "sessao_invalida") env.JARVIS_PWSH_SESSAO = join(runtime,"pwsh.exe");
   const executar = (pedido: string) => spawnSync(process.execPath,[entrada,pedido],{
     cwd:runtime, env, encoding:"utf8", timeout:30000, windowsHide:true,
   });
@@ -298,6 +307,7 @@ const registros = [
   ["sem_cadastro","nao_autorizado","nao_autorizado","bloqueio","cadastro"],
   ["identidade","indisponivel","raiz_indisponivel","anterior_a_confirmacao","identidade"],
   ["sem_executavel","indisponivel","leitor_indisponivel","anterior_a_confirmacao","processo"],
+  ["sessao_invalida","indisponivel","leitor_indisponivel","anterior_a_confirmacao","processo"],
   ["timeout","indisponivel","tempo_esgotado","sem_confirmacao","processo"],
   ["protocolo","indisponivel","resposta_invalida","sem_confirmacao","processo"],
   ["stderr","indisponivel","processo_interrompido","sem_confirmacao","processo"],

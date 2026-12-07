@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { interpretar } from "../../simulacao/jarvis-f01/consulta-projeto.mts";
@@ -9,6 +12,21 @@ const fixture = fileURLToPath(new URL("../../simulacao/jarvis-f01/.dados-teste-f
 const temporarios = join(dirname(fixture), "runtime-f07");
 type Estado = "fora_do_escopo" | "esclarecer" | "nao_autorizado" | "revogado" | "indisponivel";
 type Resposta = { estado: Estado } | { estado: "sucesso"; arquivos: {nome: string; extensao: string}[] };
+
+const instalado = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+
+export function selecionarPowerShell(configurado: string | undefined) {
+  if (configurado === undefined) return instalado;
+  try {
+    const aprovado = join(userInfo().homedir, ".cache", "codex-runtimes", "codex-primary-runtime",
+      "dependencies", "native", "powershell", "pwsh.exe");
+    if (configurado !== aprovado || realpathSync.native(aprovado) !== aprovado ||
+        !lstatSync(aprovado).isFile()) return;
+    // Executável PowerShell 7 com assinatura Microsoft verificada para este piloto.
+    const digest = createHash("sha256").update(readFileSync(aprovado)).digest("hex");
+    if (digest === "f2833e07a5a7d59153ffc63db83bd6b62f6c63ffd8b5b5099a2feadf6b605336") return aprovado;
+  } catch { return; }
+}
 
 function consultar(texto: string, ficticio: boolean, medir?: (n: number, etapa: string) => void,
     relatar?: (codigo: Codigo, etapa: Etapa) => void): Resposta {
@@ -22,8 +40,8 @@ function consultar(texto: string, ficticio: boolean, medir?: (n: number, etapa: 
   if (!pedido.nomes.length) return recusar("esclarecer","esclarecer","pedido");
   if (process.platform !== "win32") return recusar("indisponivel","leitor_indisponivel","processo");
 
-  const instalado = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
-  const exe = ficticio ? process.env.F07_PWSH_TESTE ?? instalado : instalado;
+  const exe = ficticio ? process.env.F07_PWSH_TESTE ?? instalado : selecionarPowerShell(process.env.JARVIS_PWSH_SESSAO);
+  if (!exe) return recusar("indisponivel","leitor_indisponivel","processo");
   const p = spawnSync(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", script,
     ...(ficticio ? ["-Ficticio"] : [])], {
     cwd: dirname(script), input: "", encoding: "utf8", windowsHide: true,
