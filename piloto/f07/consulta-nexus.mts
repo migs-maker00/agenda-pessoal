@@ -72,7 +72,11 @@ export function consultarFicticio(texto: string, medir?: (n: number, etapa: stri
 }
 
 if (import.meta.main) {
-  const resposta = consultar(process.argv.length === 3 ? process.argv[2] : "", false, undefined, emitirDiagnostico);
+  const texto = process.argv.length === 3 ? process.argv[2] : "";
+  const pdf = /^Jarvis, reconheça o PDF (.{1,155}) do Nexus$/iu.exec(texto);
+  const resposta = pdf
+    ? (await import("../f09/reconhecer.mts")).reconhecerPdf(pdf[1])
+    : consultar(texto, false, undefined, emitirDiagnostico);
   console.log(JSON.stringify(resposta));
   if (resposta.estado !== "sucesso") process.exitCode = 1;
 }
