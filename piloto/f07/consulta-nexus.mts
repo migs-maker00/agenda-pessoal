@@ -74,9 +74,16 @@ export function consultarFicticio(texto: string, medir?: (n: number, etapa: stri
 if (import.meta.main) {
   const texto = process.argv.length === 3 ? process.argv[2] : "";
   const pdf = /^Jarvis, reconheça o PDF (.{1,155}) do Nexus$/iu.exec(texto);
-  const resposta = pdf
-    ? (await import("../f09/reconhecer.mts")).reconhecerPdf(pdf[1])
-    : consultar(texto, false, undefined, emitirDiagnostico);
+  const memoria = /^Jarvis,\s*(?:onde paramos|grave o resumo)\b/iu.test(process.argv[2] ?? "");
+  let resposta;
+  if (memoria) {
+    const { consultarMemoria } = await import("../f10/memoria.mts");
+    resposta = await consultarMemoria(process.argv.slice(2));
+  } else if (pdf) {
+    resposta = (await import("../f09/reconhecer.mts")).reconhecerPdf(pdf[1]);
+  } else {
+    resposta = consultar(texto, false, undefined, emitirDiagnostico);
+  }
   console.log(JSON.stringify(resposta));
   if (resposta.estado !== "sucesso") process.exitCode = 1;
 }

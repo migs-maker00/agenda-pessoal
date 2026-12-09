@@ -3,6 +3,7 @@ node_modules/
 .env
 .env.local
 .vercel
+/.memoria-f10/
 /simulacao/jarvis-f01/.dados-teste-f02/
 /simulacao/jarvis-f01/.dados-teste-f03/
 /simulacao/jarvis-f01/.dados-teste-f02/
