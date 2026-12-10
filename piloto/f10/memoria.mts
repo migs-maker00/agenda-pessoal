@@ -8,7 +8,7 @@ const pasta = fileURLToPath(new URL("../../.memoria-f10", import.meta.url));
 const limiteEntrada = 32 * 1024;
 // O envelope persistido também contém a versão e o nome do projeto.
 const limiteRegistro = 64 * 1024;
-type Resumo = { ultimoAvanco: string; decisao: string; proximoPasso: string };
+export type Resumo = { ultimoAvanco: string; decisao: string; proximoPasso: string };
 
 function temCampos(valor: unknown, campos: string[]): valor is Record<string, unknown> {
   return typeof valor === "object" && valor !== null && !Array.isArray(valor) &&
@@ -132,6 +132,14 @@ function gravar(caminho: string, projeto: Projeto, resumo: Resumo) {
   return {estado:"sucesso", projeto, gravado:true};
 }
 
+export function gravarResumoConfirmado(projeto: Projeto, resumo: Resumo) {
+  if (identificar(projeto) !== projeto || !resumoValido(resumo)) return {estado:"resumo_invalido"};
+  try {
+    verificarPasta(true);
+    return gravar(join(pasta, projeto + ".json"), projeto, resumo);
+  } catch { return {estado:"armazenamento_indisponivel", projeto}; }
+}
+
 export async function consultarMemoria(args: string[]) {
   const pedido = /^(?:jarvis,\s*)(onde paramos|grave o resumo) (?:no|na|do|da) ([a-z0-9]+)[?!.]?$/u.exec(normalizar(args[0] ?? ""));
   if (!pedido) return {estado:"fora_do_escopo"};
@@ -142,15 +150,15 @@ export async function consultarMemoria(args: string[]) {
   if (escrita ? args.length !== 2 || args[1] !== "--confirmar" : args.length !== 1)
     return {estado:"fora_do_escopo"};
 
-  let resumo: Resumo | undefined;
   if (escrita) {
+    let resumo: Resumo | undefined;
     try { resumo = await receberResumo(); } catch { /* entrada inválida */ }
     if (!resumo) return {estado:"resumo_invalido"};
+    return gravarResumoConfirmado(projeto, resumo);
   }
   try {
     const caminho = join(pasta, projeto + ".json");
-    if (verificarPasta(escrita)) {
-      if (resumo) return gravar(caminho, projeto, resumo);
+    if (verificarPasta(false)) {
       const salvo = ler(caminho, projeto);
       if (salvo) return {estado:"sucesso", projeto, resumo:salvo};
     }

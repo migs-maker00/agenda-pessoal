@@ -76,7 +76,10 @@ if (import.meta.main) {
   const pdf = /^Jarvis, reconheça o PDF (.{1,155}) do Nexus$/iu.exec(texto);
   const memoria = /^Jarvis,\s*(?:onde paramos|grave o resumo)\b/iu.test(process.argv[2] ?? "");
   let resposta;
-  if (memoria) {
+  if (/^Jarvis,\s*prepara o resumo\b/iu.test(texto)) {
+    const { prepararResumo } = await import("../f11/rascunho.mts");
+    resposta = await prepararResumo(texto);
+  } else if (memoria) {
     const { consultarMemoria } = await import("../f10/memoria.mts");
     resposta = await consultarMemoria(process.argv.slice(2));
   } else if (pdf) {
@@ -85,5 +88,5 @@ if (import.meta.main) {
     resposta = consultar(texto, false, undefined, emitirDiagnostico);
   }
   console.log(JSON.stringify(resposta));
-  if (resposta.estado !== "sucesso") process.exitCode = 1;
+  if (resposta.estado !== "sucesso" && resposta.estado !== "cancelado") process.exitCode = 1;
 }
